@@ -2,6 +2,7 @@ package com.syncspace;
 
 import com.syncspace.entity.BoardCard;
 import com.syncspace.entity.ChatMessage;
+import com.syncspace.entity.CardAttachment;
 import com.syncspace.entity.User;
 import com.syncspace.entity.Workspace;
 import com.syncspace.entity.WorkspaceMember;
@@ -12,6 +13,8 @@ import com.syncspace.repository.UserRepository;
 import com.syncspace.repository.WorkspaceMemberRepository;
 import com.syncspace.repository.WorkspaceRepository;
 import com.syncspace.repository.CardCommentRepository;
+import com.syncspace.repository.CardAttachmentRepository;
+import com.syncspace.service.AttachmentService;
 import com.syncspace.service.CollaborationService;
 import com.syncspace.service.WorkspaceService;
 import com.syncspace.service.AuthService;
@@ -19,14 +22,30 @@ import com.syncspace.dto.board.BoardDtos.CommentRequest;
 import com.syncspace.enums.CardPriority;
 import com.syncspace.enums.CardStatus;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import jakarta.servlet.http.Cookie;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 class SyncspaceApplicationTests {
 	@Autowired private TransactionTemplate transactions;
 	@Autowired private UserRepository users;
@@ -38,6 +57,10 @@ class SyncspaceApplicationTests {
 	@Autowired private CollaborationService collaborationService;
 	@Autowired private AuthService authService;
 	@Autowired private CardCommentRepository comments;
+	@Autowired private CardAttachmentRepository attachments;
+	@Autowired private AttachmentService attachmentService;
+	@Autowired private MockMvc mockMvc;
+	@TempDir private Path tempDir;
 
 	@Test
 	void contextLoads() {
@@ -98,6 +121,34 @@ class SyncspaceApplicationTests {
 	}
 
 	@Test
+	void authenticationUsesHttpOnlyCookieAndRequiresCsrfProtection() throws Exception {
+		ObjectMapper objectMapper=new ObjectMapper();
+		MvcResult csrfResult=mockMvc.perform(get("/api/v1/auth/csrf")).andExpect(status().isOk()).andReturn();
+		Cookie csrfCookie=csrfResult.getResponse().getCookie("XSRF-TOKEN");
+		String csrfToken=objectMapper.readTree(csrfResult.getResponse().getContentAsString()).path("data").asText();
+		assertNotNull(csrfCookie);
+		assertFalse(csrfToken.isBlank());
+
+		String email="cookie-auth-"+System.nanoTime()+"@example.test";
+		String body="{\"fullName\":\"Cookie Auth\",\"email\":\""+email+"\",\"password\":\"password123\"}";
+		mockMvc.perform(post("/api/v1/auth/register").contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isForbidden());
+
+		MvcResult authResult=mockMvc.perform(post("/api/v1/auth/register").cookie(csrfCookie)
+			.header("X-XSRF-TOKEN",csrfToken).contentType(MediaType.APPLICATION_JSON).content(body))
+			.andExpect(status().isOk()).andReturn();
+		Cookie authCookie=authResult.getResponse().getCookie("SYNCSPACE_TOKEN");
+		assertNotNull(authCookie);
+		assertTrue(authCookie.isHttpOnly());
+		assertTrue(authResult.getResponse().getHeader("Set-Cookie").contains("HttpOnly"));
+		assertFalse(authResult.getResponse().getContentAsString().contains("accessToken"));
+
+		mockMvc.perform(get("/api/v1/auth/me").cookie(authCookie)).andExpect(status().isOk());
+		mockMvc.perform(post("/api/v1/auth/logout").cookie(csrfCookie,authCookie)
+			.header("X-XSRF-TOKEN",csrfToken)).andExpect(status().isOk());
+	}
+
+	@Test
 	void taskSearchAndCommentEditDeletePersist() {
 		Long[] ids=transactions.execute(status->{
 		 User user=new User();user.setFullName("Feature Test");user.setEmail("feature-"+System.nanoTime()+"@example.test");user.setPasswordHash("test-hash");user=users.save(user);
@@ -116,6 +167,44 @@ class SyncspaceApplicationTests {
 		var deleted=collaborationService.comments(user,ids[2]).get(0);
 		assertEquals("Comment deleted",deleted.comment());
 		assertEquals(deleted.deletedAt()!=null,true);
+	}
+
+	@Test
+	void removedMemberCannotEditOrDeleteOwnComment() {
+		Long[] ids=transactions.execute(status->{
+		 User user=new User();user.setFullName("Removed Comment Author");user.setEmail("removed-comment-"+System.nanoTime()+"@example.test");user.setPasswordHash("test-hash");user=users.save(user);
+		 Workspace workspace=new Workspace();workspace.setName("Revoked Comment Workspace");workspace.setOwner(user);workspace=workspaces.save(workspace);
+		 WorkspaceMember member=new WorkspaceMember();member.setWorkspace(workspace);member.setUser(user);member.setRole(WorkspaceRole.OWNER);members.save(member);
+		 BoardCard card=new BoardCard();card.setWorkspace(workspace);card.setCreatedBy(user);card.setTitle("Comment access check");card=cards.save(card);
+		 com.syncspace.entity.CardComment comment=new com.syncspace.entity.CardComment();comment.setCard(card);comment.setUser(user);comment.setComment("Original");comment=comments.save(comment);
+		 return new Long[]{user.getId(),workspace.getId(),card.getId(),comment.getId()};
+		});
+		User user=users.findById(ids[0]).orElseThrow();
+		WorkspaceMember membership=members.findByWorkspaceIdAndUserId(ids[1],ids[0]).orElseThrow();
+		members.delete(membership);
+		members.flush();
+		assertThrows(com.syncspace.exception.ApiException.class,()->collaborationService.updateComment(user,ids[2],ids[3],new CommentRequest("Unauthorized edit")));
+		assertThrows(com.syncspace.exception.ApiException.class,()->collaborationService.deleteComment(user,ids[2],ids[3]));
+	}
+
+	@Test
+	void removedMemberCannotDeleteOwnAttachment() throws Exception {
+		Path storedFile=tempDir.resolve("attachment.txt");
+		Files.writeString(storedFile,"attachment content");
+		Long[] ids=transactions.execute(status->{
+		 User user=new User();user.setFullName("Removed Attachment Uploader");user.setEmail("removed-attachment-"+System.nanoTime()+"@example.test");user.setPasswordHash("test-hash");user=users.save(user);
+		 Workspace workspace=new Workspace();workspace.setName("Revoked Attachment Workspace");workspace.setOwner(user);workspace=workspaces.save(workspace);
+		 WorkspaceMember member=new WorkspaceMember();member.setWorkspace(workspace);member.setUser(user);member.setRole(WorkspaceRole.OWNER);members.save(member);
+		 BoardCard card=new BoardCard();card.setWorkspace(workspace);card.setCreatedBy(user);card.setTitle("Attachment access check");card=cards.save(card);
+		 CardAttachment attachment=new CardAttachment();attachment.setCard(card);attachment.setUploadedBy(user);attachment.setFileName("attachment.txt");attachment.setStorageKey(storedFile.toString());attachment.setContentType("text/plain");attachment.setFileSize(19L);attachment=attachments.save(attachment);
+		 return new Long[]{user.getId(),workspace.getId(),attachment.getId()};
+		});
+		User user=users.findById(ids[0]).orElseThrow();
+		WorkspaceMember membership=members.findByWorkspaceIdAndUserId(ids[1],ids[0]).orElseThrow();
+		members.delete(membership);
+		members.flush();
+		assertThrows(com.syncspace.exception.ApiException.class,()->attachmentService.delete(user,ids[2]));
+		org.junit.jupiter.api.Assertions.assertTrue(Files.exists(storedFile));
 	}
 
 	@Test

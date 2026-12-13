@@ -13,14 +13,12 @@ class WebSocketService {
 
  connect(onStatus:(status:WebSocketStatus)=>void){
   this.statusCallback=onStatus;
-  const token=sessionStorage.getItem('syncspace_token');
-  if(!token||this.client?.active)return;
+  if(this.client?.active)return;
   const configuredUrl:string=import.meta.env.VITE_WS_URL||(import.meta.env.VITE_API_BASE_URL
    ? import.meta.env.VITE_API_BASE_URL.replace(/^http/, 'ws').replace(/\/api\/v1$/, '') + '/ws'
    : (import.meta.env.DEV?'ws://127.0.0.1:8080/ws':`${window.location.protocol==='https:'?'wss':'ws'}://${window.location.host}/ws`));
   this.client=new Client({
    brokerURL:configuredUrl.replace(/^http:/,'ws:').replace(/^https:/,'wss:'),
-   connectHeaders:{Authorization:`Bearer ${token}`},
    reconnectDelay:1000,
    heartbeatIncoming:10000,
    heartbeatOutgoing:10000,

@@ -61,7 +61,7 @@ copy .env.example .env
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open `http://127.0.0.1:5173` to match the default allowed frontend origin.
 
 Flyway applies pending schema migrations when the backend starts. Back up an existing database before connecting the application. Changing the datasource from local H2 to MySQL does not copy H2 data; import that data separately if it needs to be retained.
 
@@ -69,7 +69,7 @@ The MySQL service is environment-specific: the backend needs a MySQL account wit
 
 ## Verification completed
 
-- Backend regression suite: 5 tests passed.
+- Backend regression suite: 10 tests passed, including cookie/CSRF authentication, revoked-member authorization, and WebSocket broker-send checks.
 - Frontend tests: 2 tests passed.
 - Frontend production build and backend JAR packaging succeeded.
 - Health/registration smoke checks and a manual two-user collaboration flow were exercised, including invitations, task updates, chat, typing, notifications, and read receipts.
@@ -84,15 +84,17 @@ Run the backend with `SPRING_PROFILES_ACTIVE=prod` and provide:
 - `DB_PASSWORD`
 - `JWT_SECRET` - at least 64 characters for production
 - `FRONTEND_ORIGIN` - exact HTTPS frontend origin
+- `AUTH_COOKIE_SECURE` - defaults to `true` in production
+- `AUTH_COOKIE_SAME_SITE` - defaults to `None` in production; use `Lax` when frontend and API are same-site
 - `GEMINI_API_KEY` - optional; AI features remain unavailable when omitted
 
 The production profile requires explicit database, JWT, and frontend settings. The frontend should be built with `VITE_API_BASE_URL` set to the public `/api/v1` URL or deployed behind the same reverse proxy.
 
 Attachments are stored through `app.attachments-dir` (default `./storage/attachments`) and metadata is persisted in MySQL. The directory must be backed by durable shared volume/object storage and included in every backend instance. Uploads are limited to 10 MB and an allowlist of common image, document, text, and archive types.
 
-## Security note
+## Authentication security
 
-The access token is stored in `sessionStorage` for this initial implementation. This is vulnerable to token theft through XSS. A production version should use HttpOnly, Secure cookies or a hardened refresh-token flow.
+JWTs are issued in an `HttpOnly` `SYNCSPACE_TOKEN` cookie and are not returned in the authentication response body or exposed to frontend JavaScript. Mutating API requests use Spring Security CSRF protection with a separate CSRF token. The frontend sends credentials and the CSRF header automatically. Production cookie defaults are `Secure` and `SameSite=None` for cross-origin deployments; configure `AUTH_COOKIE_SAME_SITE=Lax` when the frontend and API are same-site. The WebSocket handshake authenticates with the cookie, and clients cannot publish directly to broker topics.
 
 ## Gemini
 
@@ -103,8 +105,8 @@ Set `GEMINI_API_KEY` only in the backend environment. With a key, the backend us
 - Local attachments use filesystem storage. Multi-instance deployments need durable shared object storage.
 - Presence and the WebSocket message broker are in-memory; horizontal scaling needs shared presence and broker infrastructure.
 - MySQL access, Gemini access, and durable shared attachment storage require deployment-specific credentials and configuration.
-- Frontend authentication currently stores access tokens in `sessionStorage`; review the security note below before production use.
+- Production cookie settings must match the deployment topology; cross-site cookies require HTTPS and `SameSite=None`.
 
 ## WebSocket
 
-The STOMP endpoint is a native WebSocket at `/ws` (no SockJS transport). The frontend connects with the JWT bearer token and subscribes to `/topic/workspaces/{workspaceId}`. Workspace events are also published to the board, chat, and activity topic paths for other STOMP clients.
+The STOMP endpoint is a native WebSocket at `/ws` (no SockJS transport). The frontend authenticates through the `HttpOnly` cookie and subscribes to `/topic/workspaces/{workspaceId}`. Workspace membership is checked on subscriptions, and inbound client sends are restricted to authenticated `/app/**` destinations. Workspace events are published to the board, chat, and activity topic paths for other STOMP clients.

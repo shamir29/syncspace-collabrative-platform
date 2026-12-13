@@ -15,8 +15,15 @@ import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.web.socket.config.annotation.*;
+import org.springframework.http.server.ServerHttpRequest;
+import org.springframework.http.server.ServerHttpResponse;
+import org.springframework.http.server.ServletServerHttpRequest;
+import org.springframework.web.socket.WebSocketHandler;
+import org.springframework.web.socket.server.HandshakeInterceptor;
+import jakarta.servlet.http.Cookie;
 import java.security.Principal;
 import java.util.List;
+import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 @Configuration @EnableWebSocketMessageBroker
 public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
@@ -26,7 +33,16 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
   this.jwt=jwt;this.users=users;this.members=members;
   this.allowedOrigins=java.util.Arrays.stream(frontendOrigin.split(",")).map(String::trim).filter(v->!v.isBlank()).toArray(String[]::new);
  }
- @Override public void registerStompEndpoints(StompEndpointRegistry r){r.addEndpoint("/ws").setAllowedOriginPatterns(allowedOrigins);}
+ @Override public void registerStompEndpoints(StompEndpointRegistry r){r.addEndpoint("/ws").addInterceptors(new HandshakeInterceptor(){
+  @Override public boolean beforeHandshake(ServerHttpRequest request,ServerHttpResponse response,WebSocketHandler handler,Map<String,Object> attributes){
+   if(request instanceof ServletServerHttpRequest servletRequest){
+    Cookie[] cookies=servletRequest.getServletRequest().getCookies();
+    if(cookies!=null)for(Cookie cookie:cookies)if("SYNCSPACE_TOKEN".equals(cookie.getName())&&jwt.validate(cookie.getValue())){attributes.put("syncspaceUserId",jwt.getUserId(cookie.getValue()));break;}
+   }
+   return true;
+  }
+  @Override public void afterHandshake(ServerHttpRequest request,ServerHttpResponse response,WebSocketHandler handler,Exception exception){}
+ }).setAllowedOriginPatterns(allowedOrigins);}
  @Override public void configureMessageBroker(MessageBrokerRegistry r){r.enableSimpleBroker("/topic","/queue");r.setApplicationDestinationPrefixes("/app");r.setUserDestinationPrefix("/user");}
  @Override public void configureClientInboundChannel(ChannelRegistration registration){
   registration.interceptors(new WebSocketJwtInterceptor(jwt,users,members));
@@ -39,13 +55,15 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
    StompHeaderAccessor accessor=MessageHeaderAccessor.getAccessor(message,StompHeaderAccessor.class);
    if(accessor==null||accessor.getCommand()==null)return message;
    if(accessor.getCommand()==StompCommand.CONNECT){
-    String auth=accessor.getFirstNativeHeader("Authorization");
-    if(auth==null||!auth.startsWith("Bearer "))throw new IllegalArgumentException("Missing bearer token");
-    String token=auth.substring(7);
-    if(!jwt.validate(token))throw new IllegalArgumentException("Invalid token");
-    User user=users.findById(jwt.getUserId(token)).orElseThrow(()->new IllegalArgumentException("Unknown user"));
+    Map<String,Object> attributes=accessor.getSessionAttributes();
+    Object userId=attributes==null?null:attributes.get("syncspaceUserId");
+    if(!(userId instanceof Number id))throw new IllegalArgumentException("Authentication required");
+    User user=users.findById(id.longValue()).orElseThrow(()->new IllegalArgumentException("Unknown user"));
     Principal principal=new UsernamePasswordAuthenticationToken(user.getEmail(),null,List.of(new SimpleGrantedAuthority("ROLE_USER")));
     accessor.setUser(principal);
+   }else if(accessor.getCommand()==StompCommand.SEND){
+    String destination=accessor.getDestination();
+    if(accessor.getUser()==null||destination==null||!destination.startsWith("/app/"))throw new IllegalArgumentException("Client sends must target an authenticated application destination");
    }else if(accessor.getCommand()==StompCommand.SUBSCRIBE){
     Principal principal=accessor.getUser();
     if(principal instanceof UsernamePasswordAuthenticationToken auth){

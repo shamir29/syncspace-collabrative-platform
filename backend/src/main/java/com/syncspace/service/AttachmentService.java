@@ -61,6 +61,7 @@ public class AttachmentService {
  @Transactional
  public void delete(User user,Long attachmentId){
   CardAttachment attachment=attachments.findById(attachmentId).orElseThrow(()->new ApiException(404,"Attachment not found"));
+  workspaces.requireMember(attachment.getCard().getWorkspace(),user);
   if(!attachment.getUploadedBy().getId().equals(user.getId()))throw new ApiException(403,"Only the uploader can delete this attachment");
   try{Files.deleteIfExists(Paths.get(attachment.getStorageKey()));}catch(Exception e){throw new ApiException(500,"Attachment file could not be removed");}
   attachments.delete(attachment);

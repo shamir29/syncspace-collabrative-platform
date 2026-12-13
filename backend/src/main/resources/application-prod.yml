@@ -10,3 +10,5 @@ app:
   jwt-secret: ${JWT_SECRET}
   gemini-api-key: ${GEMINI_API_KEY:}
   frontend-origin: ${FRONTEND_ORIGIN}
+  auth-cookie-secure: ${AUTH_COOKIE_SECURE:true}
+  auth-cookie-same-site: ${AUTH_COOKIE_SAME_SITE:None}

@@ -7,15 +7,15 @@ describe('SyncSpace auth store',()=>{
   useAppStore.setState({user:null,workspaces:[]});
  });
 
- it('stores an authenticated user and token',()=>{
+ it('stores the authenticated user without persisting an access token',()=>{
   const user={id:7,fullName:'Test User',email:'test@example.com'};
-  useAppStore.getState().setAuth(user,'test-token');
+  useAppStore.getState().setAuth(user);
   expect(useAppStore.getState().user).toEqual(user);
-  expect(sessionStorage.getItem('syncspace_token')).toBe('test-token');
+  expect(sessionStorage.getItem('syncspace_token')).toBeNull();
  });
 
  it('clears authentication state on logout',()=>{
-  useAppStore.getState().setAuth({id:7,fullName:'Test User',email:'test@example.com'},'test-token');
+  useAppStore.getState().setAuth({id:7,fullName:'Test User',email:'test@example.com'});
   useAppStore.getState().logout();
   expect(useAppStore.getState().user).toBeNull();
   expect(sessionStorage.getItem('syncspace_token')).toBeNull();
