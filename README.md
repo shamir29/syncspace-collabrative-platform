@@ -65,11 +65,11 @@ Open `http://127.0.0.1:5173` to match the default allowed frontend origin.
 
 Flyway applies pending schema migrations when the backend starts. Back up an existing database before connecting the application. Changing the datasource from local H2 to MySQL does not copy H2 data; import that data separately if it needs to be retained.
 
-The MySQL service is environment-specific: the backend needs a MySQL account with access to `syncspace`. A running MySQL service alone does not confirm the app is connected; verify the credentials and restart the backend after setting the environment variables. A live MySQL connection has not yet been verified for this development setup.
+The MySQL service is environment-specific: the backend needs a MySQL account with access to `syncspace`. This development setup has connected to MySQL and applied migrations through version 5. Restart the backend after changing the database environment variables.
 
 ## Verification completed
 
-- Backend regression suite: 10 tests passed, including cookie/CSRF authentication, revoked-member authorization, and WebSocket broker-send checks.
+- Backend regression suite: 14 tests passed, including consecutive CSRF-protected writes, dashboard activity loading, local AI response labeling, revoked-member authorization, and WebSocket subscription/revocation checks.
 - Frontend tests: 2 tests passed.
 - Frontend production build and backend JAR packaging succeeded.
 - Health/registration smoke checks and a manual two-user collaboration flow were exercised, including invitations, task updates, chat, typing, notifications, and read receipts.
@@ -86,7 +86,7 @@ Run the backend with `SPRING_PROFILES_ACTIVE=prod` and provide:
 - `FRONTEND_ORIGIN` - exact HTTPS frontend origin
 - `AUTH_COOKIE_SECURE` - defaults to `true` in production
 - `AUTH_COOKIE_SAME_SITE` - defaults to `None` in production; use `Lax` when frontend and API are same-site
-- `GEMINI_API_KEY` - optional; AI features remain unavailable when omitted
+- `GEMINI_API_KEY` - optional; without it, the AI Assistant uses deterministic local workspace analysis
 
 The production profile requires explicit database, JWT, and frontend settings. The frontend should be built with `VITE_API_BASE_URL` set to the public `/api/v1` URL or deployed behind the same reverse proxy.
 
@@ -94,11 +94,11 @@ Attachments are stored through `app.attachments-dir` (default `./storage/attachm
 
 ## Authentication security
 
-JWTs are issued in an `HttpOnly` `SYNCSPACE_TOKEN` cookie and are not returned in the authentication response body or exposed to frontend JavaScript. Mutating API requests use Spring Security CSRF protection with a separate CSRF token. The frontend sends credentials and the CSRF header automatically. Production cookie defaults are `Secure` and `SameSite=None` for cross-origin deployments; configure `AUTH_COOKIE_SAME_SITE=Lax` when the frontend and API are same-site. The WebSocket handshake authenticates with the cookie, and clients cannot publish directly to broker topics.
+JWTs are issued in an `HttpOnly` `SYNCSPACE_TOKEN` cookie and are not returned in the authentication response body or exposed to frontend JavaScript. Mutating API requests use Spring Security CSRF protection with a separate CSRF token. The frontend sends credentials and the CSRF header automatically. Production cookie defaults are `Secure` and `SameSite=None` for cross-origin deployments; configure `AUTH_COOKIE_SAME_SITE=Lax` when the frontend and API are same-site. The WebSocket handshake authenticates with the cookie, subscriptions are limited to authorized workspace topics and notifications, and workspace events are filtered against current membership before delivery.
 
 ## Gemini
 
-Set `GEMINI_API_KEY` only in the backend environment. With a key, the backend uses Gemini 3.5 Flash Lite; without one, the AI Assistant provides deterministic local workspace analysis. AI requests send workspace tasks and recent chat content to Google. Workspace content is treated as untrusted input.
+Set `GEMINI_API_KEY` only in the backend environment. With a key, the backend uses Gemini 3.5 Flash Lite; without one, the AI Assistant provides deterministic local workspace analysis and identifies it as local rather than provider-generated. AI requests send workspace tasks and recent chat content to Google. Workspace content is treated as untrusted input.
 
 ## Deployment considerations
 

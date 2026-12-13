@@ -8,6 +8,7 @@ import com.syncspace.entity.Workspace;
 import com.syncspace.entity.WorkspaceMember;
 import com.syncspace.enums.WorkspaceRole;
 import com.syncspace.repository.BoardCardRepository;
+import com.syncspace.repository.ActivityLogRepository;
 import com.syncspace.repository.ChatMessageRepository;
 import com.syncspace.repository.UserRepository;
 import com.syncspace.repository.WorkspaceMemberRepository;
@@ -18,6 +19,7 @@ import com.syncspace.service.AttachmentService;
 import com.syncspace.service.CollaborationService;
 import com.syncspace.service.WorkspaceService;
 import com.syncspace.service.AuthService;
+import com.syncspace.service.AiService;
 import com.syncspace.dto.board.BoardDtos.CommentRequest;
 import com.syncspace.enums.CardPriority;
 import com.syncspace.enums.CardStatus;
@@ -41,8 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -53,6 +57,7 @@ class SyncspaceApplicationTests {
 	@Autowired private WorkspaceMemberRepository members;
 	@Autowired private ChatMessageRepository messages;
 	@Autowired private BoardCardRepository cards;
+	@Autowired private ActivityLogRepository activity;
 	@Autowired private WorkspaceService workspaceService;
 	@Autowired private CollaborationService collaborationService;
 	@Autowired private AuthService authService;
@@ -121,6 +126,34 @@ class SyncspaceApplicationTests {
 	}
 
 	@Test
+	void dashboardSummaryIncludesRecentActivityWithLazyAssociations() throws Exception {
+		String email="dashboard-"+System.nanoTime()+"@example.test";
+		String password="password123";
+		var registration=authService.register(new com.syncspace.dto.auth.AuthDtos.RegisterRequest("Dashboard Owner",email,password));
+		User user=users.findById(registration.user().id()).orElseThrow();
+		workspaceService.create(user,new com.syncspace.dto.workspace.WorkspaceDtos.CreateRequest("Dashboard Workspace",null));
+		var login=authService.login(new com.syncspace.dto.auth.AuthDtos.LoginRequest(email,password));
+
+		mockMvc.perform(get("/api/v1/dashboard/summary").cookie(new Cookie("SYNCSPACE_TOKEN",login.accessToken())))
+			.andExpect(status().isOk())
+			.andExpect(jsonPath("$.data.recentActivity[0].actorName").value("Dashboard Owner"));
+	}
+
+	@Test
+	void localAiFallbackIsNotMarkedAsGenerated() {
+		Long[] ids=transactions.execute(status->{
+			User user=new User();user.setFullName("AI Fallback Test");user.setEmail("ai-fallback-"+System.nanoTime()+"@example.test");user.setPasswordHash("test-hash");user=users.save(user);
+			Workspace workspace=new Workspace();workspace.setName("Local AI Workspace");workspace.setOwner(user);workspace=workspaces.save(workspace);
+			WorkspaceMember member=new WorkspaceMember();member.setWorkspace(workspace);member.setUser(user);member.setRole(WorkspaceRole.OWNER);members.save(member);
+			return new Long[]{user.getId(),workspace.getId()};
+		});
+		Map<String,Object> result=new AiService("",workspaceService,cards,messages,activity)
+			.summary(users.findById(ids[0]).orElseThrow(),ids[1],"Workspace summary");
+		assertEquals(false,result.get("generated"));
+		assertEquals("local",result.get("source"));
+	}
+
+	@Test
 	void authenticationUsesHttpOnlyCookieAndRequiresCsrfProtection() throws Exception {
 		ObjectMapper objectMapper=new ObjectMapper();
 		MvcResult csrfResult=mockMvc.perform(get("/api/v1/auth/csrf")).andExpect(status().isOk()).andReturn();
@@ -142,6 +175,14 @@ class SyncspaceApplicationTests {
 		assertTrue(authCookie.isHttpOnly());
 		assertTrue(authResult.getResponse().getHeader("Set-Cookie").contains("HttpOnly"));
 		assertFalse(authResult.getResponse().getContentAsString().contains("accessToken"));
+
+		MvcResult firstWrite=mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/v1/notifications/read-all")
+			.cookie(csrfCookie,authCookie).header("X-XSRF-TOKEN",csrfToken))
+			.andExpect(status().isOk()).andReturn();
+		assertTrue(firstWrite.getResponse().getHeaders("Set-Cookie").stream()
+			.noneMatch(value->value.startsWith("XSRF-TOKEN=;")));
+		mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/v1/notifications/read-all")
+			.cookie(csrfCookie,authCookie).header("X-XSRF-TOKEN",csrfToken)).andExpect(status().isOk());
 
 		mockMvc.perform(get("/api/v1/auth/me").cookie(authCookie)).andExpect(status().isOk());
 		mockMvc.perform(post("/api/v1/auth/logout").cookie(csrfCookie,authCookie)

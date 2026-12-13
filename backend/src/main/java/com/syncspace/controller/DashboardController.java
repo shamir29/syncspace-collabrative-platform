@@ -7,11 +7,12 @@ import org.springframework.web.bind.annotation.*;
 import java.util.*;
 import java.time.Instant;
 import com.syncspace.service.PresenceService;
+import org.springframework.transaction.annotation.Transactional;
 @RestController @RequestMapping("/api/v1/dashboard")
 public class DashboardController {
  private final WorkspaceMemberRepository members; private final BoardCardRepository cards; private final NotificationRepository notifications; private final ActivityLogRepository activity; private final PresenceService presence;
  public DashboardController(WorkspaceMemberRepository members,BoardCardRepository cards,NotificationRepository notifications,ActivityLogRepository activity,PresenceService presence){this.members=members;this.cards=cards;this.notifications=notifications;this.activity=activity;this.presence=presence;}
- @GetMapping("/summary") public ApiResponse<Map<String,Object>> summary(@AuthenticationPrincipal User u){
+ @Transactional(readOnly=true) @GetMapping("/summary") public ApiResponse<Map<String,Object>> summary(@AuthenticationPrincipal User u){
   long workspaceCount=members.countByUserId(u.getId());
   BoardCardRepository.DashboardTaskCounts taskCounts=cards.dashboardTaskCounts(u.getId(),Instant.now());
   long assigned=taskCounts.getAssignedTasks();

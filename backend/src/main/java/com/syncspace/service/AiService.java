@@ -18,19 +18,19 @@ public class AiService {
   context.append("Recent messages:\n");
   for(var m:messages.findTop100ByWorkspaceIdOrderByCreatedAtDesc(workspaceId))context.append(m.getSender().getFullName()).append(": ").append(m.getMessage()).append("\n");
   context.append("Requested analysis: ").append(feature);
-   if(apiKey==null||apiKey.isBlank())return Map.of("summary",localSummary(w,cards.findByWorkspaceIdOrderByPositionAsc(workspaceId),messages.findTop100ByWorkspaceIdOrderByCreatedAtDesc(workspaceId),feature),"generated",true);
+   if(apiKey==null||apiKey.isBlank())return Map.of("summary",localSummary(w,cards.findByWorkspaceIdOrderByPositionAsc(workspaceId),messages.findTop100ByWorkspaceIdOrderByCreatedAtDesc(workspaceId),feature),"generated",false,"source","local");
   try{
    String json="{\"contents\":[{\"parts\":[{\"text\":\""+jsonEscape(context.toString())+"\"}]}]}";
    HttpRequest req=HttpRequest.newBuilder().uri(URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")).header("Content-Type","application/json").header("x-goog-api-key",apiKey).timeout(java.time.Duration.ofSeconds(25)).POST(HttpRequest.BodyPublishers.ofString(json)).build();
    HttpResponse<String> res=HttpClient.newHttpClient().send(req,HttpResponse.BodyHandlers.ofString());
-   if(res.statusCode()<200||res.statusCode()>299)return Map.of("summary","The AI provider returned an error.","generated",false);
-   String text=res.body();int start=text.indexOf("\"text\":");if(start<0)return Map.of("summary","The AI response could not be interpreted.","generated",false);
+   if(res.statusCode()<200||res.statusCode()>299)return Map.of("summary","The AI provider returned an error.","generated",false,"source","unavailable");
+   String text=res.body();int start=text.indexOf("\"text\":");if(start<0)return Map.of("summary","The AI response could not be interpreted.","generated",false,"source","unavailable");
    String value=text.substring(start+7).trim();
    if(value.startsWith("\""))value=value.substring(1);
    int end=value.indexOf("\"");if(end>=0)value=value.substring(0,end);
    value=value.replace("\\n","\n").replace("\\r","\r").replace("\\\"","\"").replace("\\\\","\\");
-   return Map.of("summary",value,"generated",true);
-  }catch(Exception e){return Map.of("summary","AI request timed out or the provider is unavailable.","generated",false);}
+   return Map.of("summary",value,"generated",true,"source","provider");
+  }catch(Exception e){return Map.of("summary","AI request timed out or the provider is unavailable.","generated",false,"source","unavailable");}
  }
  private String jsonEscape(String value){
   return value.replace("\\","\\\\").replace("\"","\\\"").replace("\b","\\b").replace("\f","\\f").replace("\n","\\n").replace("\r","\\r").replace("\t","\\t");
