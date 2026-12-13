@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*
+!.env.example
+target/
+backend/data/
+backend/storage/
+*.mv.db
+*.lock.db
+/metadata.json
+.idea/
+.vscode/
+*.log

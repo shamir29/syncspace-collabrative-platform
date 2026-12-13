@@ -1,0 +1,12 @@
+spring:
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+app:
+  jwt-secret: ${JWT_SECRET}
+  gemini-api-key: ${GEMINI_API_KEY:}
+  frontend-origin: ${FRONTEND_ORIGIN}

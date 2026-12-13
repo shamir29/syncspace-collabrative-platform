@@ -1,0 +1,2 @@
+ALTER TABLE card_comments ADD COLUMN edited_at TIMESTAMP NULL;
+ALTER TABLE card_comments ADD COLUMN deleted_at TIMESTAMP NULL;
